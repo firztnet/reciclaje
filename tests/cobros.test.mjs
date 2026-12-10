@@ -153,3 +153,75 @@ describe('cobro apuntado desde Firztnet Central', () => {
     assert.equal((await request('POST', '/api/central/pago', { slug: 'no-existe' }, { 'X-Firztnet-Clave': CLAVE })).status, 404);
   });
 });
+
+describe('suspender y reactivar desde Firztnet Central', () => {
+  let dir, control, server, port, cookie = '';
+  const CLAVE = 'clave-de-central-de-prueba-123456';
+  const request = (method, urlPath, body, extra = {}) => new Promise((resolve, reject) => {
+    const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+    const headers = { Host: ADMIN, ...(cookie ? { Cookie: cookie } : {}), ...extra };
+    if (method !== 'GET') headers.Origin = `http://${ADMIN}`;
+    if (data) { headers['Content-Type'] = 'application/json'; headers['Content-Length'] = data.length; }
+    const req = http.request({ host: '127.0.0.1', port, method, path: urlPath, headers }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => {
+        const set = res.headers['set-cookie']?.[0]?.split(';')[0];
+        if (set) cookie = set;
+        resolve({ status: res.statusCode, text, json: () => JSON.parse(text) });
+      });
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+  const estado = (slug, accion, motivo) => request('POST', '/api/central/estado', { slug, accion, motivo }, { 'X-Firztnet-Clave': CLAVE });
+  const fila = (id) => control.prepare('SELECT status, suspended_reason FROM tenants WHERE id = ?').get(id);
+
+  let prueba, pagado;
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reciclar-central-estado-'));
+    control = openControl(dir);
+    upsertSuperadmin(control, { name: 'Prueba', email: 'admin@prueba.test', password: 'clave-de-prueba-1' });
+    server = createServer(control, { domain: DOMAIN, dataDir: dir, production: false, trustProxy: false, centralKey: CLAVE });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    port = server.address().port;
+    await request('POST', '/api/admin/login', { email: 'admin@prueba.test', password: 'clave-de-prueba-1' });
+    prueba = (await request('POST', '/api/admin/tenants', { name: 'Metales Sur', slug: 'metales-sur', barrio: 'Vallecas', telefono: '611000111', contact_name: 'Rafa', trial_days: 15 })).json();
+    pagado = (await request('POST', '/api/admin/tenants', { name: 'Hierros Norte', slug: 'hierros-norte', barrio: 'Tetuán', telefono: '611000222', contact_name: 'Ana', trial_days: 15 })).json();
+    await request('POST', '/api/central/pago', { slug: 'hierros-norte', cuotas: 1, importe: 30, metodo: 'efectivo' }, { 'X-Firztnet-Clave': CLAVE });
+  });
+  after(() => { server.close(); control.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  test('sin la clave de este sistema no entra', async () => {
+    assert.equal((await request('POST', '/api/central/estado', { slug: 'metales-sur', accion: 'suspender' })).status, 401);
+    assert.equal((await request('POST', '/api/central/estado', { slug: 'metales-sur', accion: 'suspender' }, { 'X-Firztnet-Clave': 'otra-clave' })).status, 401);
+    assert.equal(fila(prueba.id).status, 'prueba');
+  });
+  test('suspende con su motivo y lo apunta en la actividad', async () => {
+    const r = await estado('metales-sur', 'suspender', 'Impago de noviembre');
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json().estado, 'suspendido');
+    assert.deepEqual({ ...fila(prueba.id) }, { status: 'suspendido', suspended_reason: 'Impago de noviembre' });
+    const act = control.prepare('SELECT summary FROM admin_activity WHERE tenant_id = ? ORDER BY id DESC LIMIT 1').get(prueba.id);
+    assert.match(act.summary, /Firztnet Central suspendió a «Metales Sur»: Impago de noviembre/);
+  });
+  test('al reactivar, una prueba vuelve a prueba y un cliente que paga vuelve a activo', async () => {
+    const r1 = await estado('metales-sur', 'reactivar');
+    assert.equal(r1.json().estado, 'prueba');
+    assert.deepEqual({ ...fila(prueba.id) }, { status: 'prueba', suspended_reason: '' });
+    await estado('hierros-norte', 'suspender', '');
+    assert.equal(fila(pagado.id).suspended_reason, 'Suspendido desde Firztnet Central');
+    const r2 = await estado('hierros-norte', 'reactivar');
+    assert.equal(r2.json().estado, 'activo');
+  });
+  test('reactivar a quien no está suspendido no cambia nada', async () => {
+    const r = await estado('hierros-norte', 'reactivar');
+    assert.equal(r.status, 200);
+    assert.equal(fila(pagado.id).status, 'activo');
+  });
+  test('acción rara o cliente que no existe', async () => {
+    assert.equal((await estado('metales-sur', 'borrar')).status, 400);
+    assert.equal((await estado('no-existe', 'suspender')).status, 404);
+  });
+});

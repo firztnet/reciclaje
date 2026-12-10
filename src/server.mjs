@@ -202,12 +202,16 @@ export function createServer(control, config) {
     notice(res, 404, 'No encontrado', 'Esta página no existe.');
   }
 
-  const centralPayment = async (req, res) => {
-    const json = (status, data) => send(res, status, JSON.stringify(data), { ...BASE_HEADERS, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' });
+  // Firztnet Central entra solo con la clave de este sistema (cabecera X-Firztnet-Clave)
+  const centralJson = (res, status, data) => send(res, status, JSON.stringify(data), { ...BASE_HEADERS, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' });
+  const centralKeyOk = (req) => {
     const key = String(req.headers['x-firztnet-clave'] ?? '');
-    if (!config.centralKey || key.length !== config.centralKey.length || !timingSafeEqual(Buffer.from(key), Buffer.from(config.centralKey))) {
-      json(401, { error: 'Clave no válida' }); return;
-    }
+    return Boolean(config.centralKey) && key.length === config.centralKey.length && timingSafeEqual(Buffer.from(key), Buffer.from(config.centralKey));
+  };
+
+  const centralPayment = async (req, res) => {
+    const json = (status, data) => centralJson(res, status, data);
+    if (!centralKeyOk(req)) { json(401, { error: 'Clave no válida' }); return; }
     try {
       const body = await readBody(req, false);
       const t = findTenant(control, String(body.slug ?? ''));
@@ -225,6 +229,34 @@ export function createServer(control, config) {
     }
   };
 
+  // Firztnet Central suspende o reactiva a un cliente. Sus datos y su web no se tocan: solo cambia el estado,
+  // queda apuntado en la actividad y el panel de superadministrador lo ve igual.
+  const centralState = async (req, res) => {
+    const json = (status, data) => centralJson(res, status, data);
+    if (!centralKeyOk(req)) { json(401, { error: 'Clave no válida' }); return; }
+    try {
+      const body = await readBody(req, false);
+      const t = findTenant(control, String(body.slug ?? ''));
+      if (!t) { json(404, { error: 'Ese cliente no existe en Reciclaje' }); return; }
+      const accion = String(body.accion ?? '');
+      if (!['suspender', 'reactivar'].includes(accion)) { json(400, { error: 'La acción debe ser suspender o reactivar' }); return; }
+      const motivo = String(body.motivo ?? '').trim().slice(0, 200);
+      if (accion === 'suspender') {
+        control.prepare("UPDATE tenants SET status = 'suspendido', suspended_reason = ? WHERE id = ?").run(motivo || 'Suspendido desde Firztnet Central', t.id);
+      } else if (t.status === 'suspendido') {
+        // Vuelve a como estaba: si era una prueba sin cuota pagada, sigue en prueba; si no, activo
+        const vuelve = t.trial_ends && !t.renews_on ? 'prueba' : 'activo';
+        control.prepare("UPDATE tenants SET status = ?, suspended_reason = '' WHERE id = ?").run(vuelve, t.id);
+      }
+      const ahora = findTenant(control, t.slug);
+      control.prepare('INSERT INTO admin_activity (admin_id, tenant_id, summary) VALUES (NULL, ?, ?)')
+        .run(t.id, `Firztnet Central ${accion === 'suspender' ? `suspendió a «${t.name}»${motivo ? `: ${motivo}` : ''}` : `reactivó a «${t.name}»`}`.slice(0, 300));
+      json(200, { ok: true, estado: accessOf(ahora).state });
+    } catch (err) {
+      json(err instanceof HttpError ? err.status : 500, { error: err instanceof HttpError ? err.message : 'Error al cambiar el estado' });
+    }
+  };
+
   return http.createServer(async (req, res) => {
     try {
       if (!['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) { send(res, 405, '', BASE_HEADERS); return; }
@@ -237,6 +269,7 @@ export function createServer(control, config) {
       }
       // Firztnet Central apunta el cobro de una cuota (con la clave de este sistema): igual que desde el panel
       if (url.pathname === '/api/central/pago' && req.method === 'POST') { await centralPayment(req, res); return; }
+      if (url.pathname === '/api/central/estado' && req.method === 'POST') { await centralState(req, res); return; }
       if (url.pathname.startsWith('/_aviso/') && serveFile(res, path.join(PUBLIC, '_aviso'), url.pathname.slice('/_aviso/'.length), NOTICE_CSP)) return;
       if (host === `admin.${domain}`) { await adminHost(req, res, url); return; }
       if (host.endsWith(`.${domain}`)) {
