@@ -188,10 +188,9 @@ export function createAdminApi(control, config) {
       return { body: present(getTenant(control, t.id)) };
     }],
 
-    // Solo si está suspendido y escribiendo su subdominio. La ficha se guarda aparte por si hubiera que recuperarla.
+    // En cualquier estado, escribiendo su subdominio. La ficha se guarda aparte por si hubiera que recuperarla.
     ['DELETE', '/tenants/:id', (req, { body, admin, params }) => {
       const t = getTenant(control, idOf(params.id));
-      if (t.status !== 'suspendido') throw conflict('Para eliminar un cliente, primero hay que suspenderlo');
       if (String(body.confirm ?? '').trim().toLowerCase() !== t.slug) throw badRequest(`Para confirmar, escribe exactamente su subdominio: «${t.slug}»`);
       deleteTenant(control, t, config.dataDir);
       log(admin.id, null, `Eliminó al cliente «${t.name}» (${t.slug}). Su ficha queda guardada aparte`);

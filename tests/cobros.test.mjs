@@ -224,4 +224,16 @@ describe('suspender y reactivar desde Firztnet Central', () => {
     assert.equal((await estado('metales-sur', 'borrar')).status, 400);
     assert.equal((await estado('no-existe', 'suspender')).status, 404);
   });
+  test('Central elimina a un cliente con su clave y su subdominio; su ficha queda guardada aparte', async () => {
+    const borrar = (body, clave = CLAVE) => request('POST', '/api/central/eliminar', body, clave ? { 'X-Firztnet-Clave': clave } : {});
+    assert.equal((await borrar({ slug: 'metales-sur', confirm: 'metales-sur' }, '')).status, 401);
+    assert.equal((await borrar({ slug: 'metales-sur', confirm: 'otro' })).status, 400);
+    assert.equal((await borrar({ slug: 'nadie', confirm: 'nadie' })).status, 404);
+    assert.ok(fila(prueba.id), 'sigue ahí');
+    const r = await borrar({ slug: 'metales-sur', confirm: ' Metales-Sur ' });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json().eliminado, true);
+    assert.equal(fila(prueba.id), undefined);
+    assert.ok(control.prepare("SELECT COUNT(*) AS n FROM deleted_tenants").get().n >= 1);
+  });
 });

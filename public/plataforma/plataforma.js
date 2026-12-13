@@ -377,11 +377,11 @@ async function renderFicha(id) {
           <div class="save"><button class="btn primary small">Guardar datos</button></div>
         </form>
 
-        ${t.status === 'suspendido' ? `<section class="panel danger-zone">
+        <section class="panel danger-zone">
           <h2>Eliminar cliente</h2>
           <p class="muted small">Desaparece de tu lista y su dirección queda libre. Su ficha y sus fotos se guardan aparte por si hubiera que recuperarlas.</p>
-          <button type="button" class="btn danger small" data-delete>Eliminar a ${esc(t.name)}</button>
-        </section>` : ''}
+          <button type="button" class="btn danger small" data-delete>🗑 Eliminar a ${esc(t.name)}</button>
+        </section>
       </div>
     </div>`;
 
@@ -516,7 +516,7 @@ async function renderFicha(id) {
   });
 
   $('[data-delete]', view)?.addEventListener('click', async () => {
-    const typed = window.prompt(`Vas a eliminar a «${t.name}». Para confirmar, escribe su subdominio: ${t.slug}`);
+    const typed = window.prompt(`Vas a ELIMINAR a «${t.name}»: su web y su panel dejarán de funcionar.\nPara confirmar, escribe su subdominio: ${t.slug}`);
     if (typed === null) return;
     if (typed.trim().toLowerCase() !== t.slug) { toast('No coincide con el subdominio: no se ha eliminado nada', 'error'); return; }
     try {

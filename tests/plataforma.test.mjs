@@ -127,10 +127,8 @@ describe('servidor', () => {
     assert.equal(r.status, 403);
   });
 
-  test('suspendido: su web muestra el aviso; solo así se puede eliminar', async () => {
+  test('suspendido: su web muestra el aviso; se elimina confirmando con su subdominio', async () => {
     const [t] = (await request(ADMIN, 'GET', '/api/admin/tenants')).json();
-    const early = await request(ADMIN, 'DELETE', `/api/admin/tenants/${t.id}`, { confirm: 'chatarras' });
-    assert.equal(early.status, 409, early.text);
     const s = await request(ADMIN, 'PATCH', `/api/admin/tenants/${t.id}`, { status: 'suspendido', suspended_reason: 'Pago pendiente' });
     assert.equal(s.json().access.state, 'suspendido');
     const site = await request(`chatarras.${DOMAIN}`, 'GET', '/');

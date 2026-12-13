@@ -13,7 +13,7 @@ import { photoPath } from './photos.mjs';
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError } from './security.mjs';
 import { METHODS, money, recordPayment } from './billing.mjs';
-import { accessOf, countVisit, findTenant } from './tenants.mjs';
+import { accessOf, countVisit, deleteTenant, findTenant } from './tenants.mjs';
 import { countDailyVisit } from './central.mjs';
 import { SITE_CSP, esc, renderCartel, renderDatos, renderNotice, renderSite, renderTema } from './web.mjs';
 
@@ -257,6 +257,25 @@ export function createServer(control, config) {
     }
   };
 
+  // Firztnet Central elimina a un cliente (13/12/2026), igual que «Eliminar» del superadministrador:
+  // con su clave y su subdominio para confirmar. Su ficha y sus fotos se guardan aparte («eliminados»).
+  const centralDelete = async (req, res) => {
+    const json = (status, data) => centralJson(res, status, data);
+    if (!centralKeyOk(req)) { json(401, { error: 'Clave no válida' }); return; }
+    try {
+      const body = await readBody(req, false);
+      const t = findTenant(control, String(body.slug ?? ''));
+      if (!t) { json(404, { error: 'Ese cliente no existe en Reciclaje' }); return; }
+      if (String(body.confirm ?? '').trim().toLowerCase() !== t.slug) { json(400, { error: `Para confirmar, escribe exactamente su subdominio: «${t.slug}»` }); return; }
+      deleteTenant(control, t, config.dataDir);
+      control.prepare('INSERT INTO admin_activity (admin_id, tenant_id, summary) VALUES (NULL, NULL, ?)')
+        .run(`Firztnet Central eliminó al cliente «${t.name}» (${t.slug}). Su ficha queda guardada aparte`.slice(0, 300));
+      json(200, { ok: true, eliminado: true });
+    } catch (err) {
+      json(err instanceof HttpError ? err.status : 500, { error: err instanceof HttpError ? err.message : 'Error al eliminar' });
+    }
+  };
+
   return http.createServer(async (req, res) => {
     try {
       if (!['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) { send(res, 405, '', BASE_HEADERS); return; }
@@ -270,6 +289,7 @@ export function createServer(control, config) {
       // Firztnet Central apunta el cobro de una cuota (con la clave de este sistema): igual que desde el panel
       if (url.pathname === '/api/central/pago' && req.method === 'POST') { await centralPayment(req, res); return; }
       if (url.pathname === '/api/central/estado' && req.method === 'POST') { await centralState(req, res); return; }
+      if (url.pathname === '/api/central/eliminar' && req.method === 'POST') { await centralDelete(req, res); return; }
       if (url.pathname.startsWith('/_aviso/') && serveFile(res, path.join(PUBLIC, '_aviso'), url.pathname.slice('/_aviso/'.length), NOTICE_CSP)) return;
       if (host === `admin.${domain}`) { await adminHost(req, res, url); return; }
       if (host.endsWith(`.${domain}`)) {
