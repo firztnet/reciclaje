@@ -1,5 +1,5 @@
 ﻿<!doctype html>
-<html lang="es">
+<html lang="es" data-theme="plataforma" data-product="reciclaje">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,6 +9,8 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/shared/ui.css">
   <link rel="stylesheet" href="login.css">
+  <link rel="stylesheet" href="tema.css">
+  <script src="tema.js"></script>
 </head>
 <body>
   <!-- Acceso -->
@@ -35,7 +37,7 @@
         <button data-tab="actividad">Actividad</button>
         <button data-tab="cuenta">Mi cuenta</button>
       </nav>
-      <div class="pf-user"><span id="adminName"></span><button class="btn ghost small" id="logout">Salir</button></div>
+      <div class="pf-user"><span id="adminName"></span><button type="button" class="btn ghost small pf-modo" id="modoTema" aria-label="Cambiar entre tema claro y oscuro">☀</button><button class="btn ghost small" id="logout">Salir</button></div>
     </header>
     <main class="pf-main" id="view"></main>
   </div>
