@@ -7,11 +7,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { ROOT } from './config.mjs';
-import { createAdminApi } from './admin.mjs';
+import { createAdminApi, ADMIN_COOKIE } from './admin.mjs';
+import { crearPase, gastarPase, ORIGEN_CENTRAL } from './pase-central.mjs';
 import { createPanelApi } from './panel.mjs';
 import { photoPath } from './photos.mjs';
 import { timingSafeEqual } from 'node:crypto';
-import { HttpError } from './security.mjs';
+import { HttpError, cookieHeader, hashToken, randomToken } from './security.mjs';
 import { METHODS, money, recordPayment } from './billing.mjs';
 import { accessOf, countVisit, deleteTenant, findTenant } from './tenants.mjs';
 import { countDailyVisit } from './central.mjs';
@@ -37,6 +38,8 @@ const BASE_HEADERS = {
 };
 // Paneles (superadministrador y titular): las vistas previas de fotos usan blob:
 const PANEL_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+// El panel del superadministrador puede verse dentro de Firztnet Central (sección «Paneles»), y en ninguna otra web
+const ADMIN_CSP = PANEL_CSP.replace("frame-ancestors 'none'", `frame-ancestors 'self' ${ORIGEN_CENTRAL}`);
 const NOTICE_CSP = "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 export function createServer(control, config) {
@@ -45,11 +48,15 @@ export function createServer(control, config) {
   const panelApi = createPanelApi(control, config);
   const lastSeen = new Map();
 
-  const headers = (csp, extra = {}) => ({
-    ...BASE_HEADERS, 'Content-Security-Policy': csp,
-    ...(config.production ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
-    ...extra,
-  });
+  const headers = (csp, extra = {}) => {
+    const h = {
+      ...BASE_HEADERS, 'Content-Security-Policy': csp,
+      ...(config.production ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
+      ...extra,
+    };
+    if (csp.includes(ORIGEN_CENTRAL)) delete h['X-Frame-Options'];   // se deja mostrar dentro de Central
+    return h;
+  };
 
   const send = (res, status, body, hdrs) => {
     res.writeHead(status, hdrs);
@@ -142,8 +149,25 @@ export function createServer(control, config) {
       res.end();
       return;
     }
-    if (p.startsWith('/plataforma/') && serveFile(res, path.join(PUBLIC, 'plataforma'), p === '/plataforma/' ? 'index.html' : p.slice('/plataforma/'.length), PANEL_CSP)) return;
-    if (p.startsWith('/shared/') && serveFile(res, path.join(PUBLIC, 'shared'), p.slice('/shared/'.length), PANEL_CSP)) return;
+    // Entrada desde Firztnet Central (pase de un solo uso): crea la sesión normal y va al panel
+    if (p === '/api/central/superadmin-entrada' && req.method === 'GET') {
+      const admin = control.prepare('SELECT id FROM superadmins WHERE active = 1 ORDER BY id LIMIT 1').get();
+      if (!admin || !gastarPase(config.centralKey, url.searchParams.get('t') ?? '')) {
+        send(res, 403, '<!doctype html><meta charset="utf-8"><title>Acceso caducado</title><body><h2>El acceso ha caducado</h2><p>Vuelve a abrir este panel desde Firztnet Central.</p></body>', headers(ADMIN_CSP, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }));
+        return;
+      }
+      const token = randomToken();
+      const SESION_MS = 12 * 60 * 60 * 1000;
+      control.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').run(new Date().toISOString());
+      control.prepare('INSERT INTO admin_sessions (token_hash, admin_id, expires_at) VALUES (?, ?, ?)').run(hashToken(token), admin.id, new Date(Date.now() + SESION_MS).toISOString());
+      control.prepare('INSERT INTO admin_activity (admin_id, tenant_id, summary) VALUES (?, NULL, ?)').run(admin.id, 'Entró en el panel desde Firztnet Central');
+      res.writeHead(302, { ...headers(ADMIN_CSP), 'Cache-Control': 'no-store', Location: '/plataforma/',
+        'Set-Cookie': cookieHeader(ADMIN_COOKIE, token, { maxAgeSeconds: SESION_MS / 1000, secure: config.production }) });
+      res.end();
+      return;
+    }
+    if (p.startsWith('/plataforma/') && serveFile(res, path.join(PUBLIC, 'plataforma'), p === '/plataforma/' ? 'index.html' : p.slice('/plataforma/'.length), ADMIN_CSP)) return;
+    if (p.startsWith('/shared/') && serveFile(res, path.join(PUBLIC, 'shared'), p.slice('/shared/'.length), ADMIN_CSP)) return;
     // Miniaturas en la ficha: fotos compartidas y fotos propias de cada cliente
     if (p.startsWith('/web-img/') && serveFile(res, path.join(PUBLIC, 'web', 'img'), p.slice('/web-img/'.length), PANEL_CSP)) return;
     const m = /^\/clientes\/([a-z0-9-]+)\/fotos\/([^/]+)$/.exec(p);
@@ -290,6 +314,13 @@ export function createServer(control, config) {
       if (url.pathname === '/api/central/pago' && req.method === 'POST') { await centralPayment(req, res); return; }
       if (url.pathname === '/api/central/estado' && req.method === 'POST') { await centralState(req, res); return; }
       if (url.pathname === '/api/central/eliminar' && req.method === 'POST') { await centralDelete(req, res); return; }
+      // Firztnet Central abre el panel del superadministrador dentro de su sección «Paneles», sin contraseña
+      if (url.pathname === '/api/central/superadmin-acceso' && req.method === 'POST') {
+        if (!centralKeyOk(req)) { centralJson(res, 401, { error: 'Clave no válida' }); return; }
+        if (!control.prepare('SELECT id FROM superadmins WHERE active = 1 LIMIT 1').get()) { centralJson(res, 409, { error: 'Este sistema aún no tiene superadministrador' }); return; }
+        centralJson(res, 200, { ruta: `/api/central/superadmin-entrada?t=${encodeURIComponent(crearPase(config.centralKey))}` });
+        return;
+      }
       if (url.pathname.startsWith('/_aviso/') && serveFile(res, path.join(PUBLIC, '_aviso'), url.pathname.slice('/_aviso/'.length), NOTICE_CSP)) return;
       if (host === `admin.${domain}`) { await adminHost(req, res, url); return; }
       if (host.endsWith(`.${domain}`)) {
