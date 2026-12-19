@@ -65,6 +65,8 @@ function render() {
   const view = $('#view');
   if (st.tab === 'cuenta') return renderAccount(view);
   if (st.tab === 'ayuda') return renderHelp(view);
+  if (st.tab === 'resenas') return renderReviews(view);
+  if (st.tab === 'tarjeta') return renderCard(view);
   const a = st.me.tenant.access;
   view.innerHTML = `${a.state === 'prueba' && a.days_left !== null
     ? `<div class="banner">Estás en el periodo de prueba: ${a.days_left === 0 ? 'termina hoy' : `quedan ${a.days_left} día${a.days_left === 1 ? '' : 's'}`}. Para seguir después, habla con quien te hizo la web.</div>` : ''}
@@ -107,6 +109,92 @@ function renderAccount(view) {
       toast('Contraseña cambiada. Se han cerrado tus otras sesiones.');
       f.reset();
     } catch (err) { toast(err.message, 'error'); }
+  });
+}
+
+/* ---------- Extras de Firztnet Central: Reseñas y Tarjeta digital ---------- */
+
+const offExtra = (view, title, text) => {
+  view.innerHTML = `<div class="pf-head"><h1>${title}</h1></div><div class="panel extra-off"><p>${text}</p>
+    <p class="muted small">Es un extra: pídeselo a Firztnet (en «Mi cuenta» tienes cómo contactar) y se activa al momento.</p></div>`;
+};
+const stars = (n) => `<span class="stars">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>`;
+
+async function renderReviews(view) {
+  if (!st.me.modules?.resenas) {
+    offExtra(view, 'Reseñas', 'Con el extra <b>Reseñas</b> mandas a tus clientes por WhatsApp un enlace para que puntúen tu servicio en 30 segundos. Aquí ves todas sus opiniones y les invitas a publicarla también en Google, que es lo que más clientes trae.');
+    return;
+  }
+  view.innerHTML = '<p class="muted">Cargando…</p>';
+  let d;
+  try { d = await api('/resenas'); } catch (err) { view.innerHTML = `<p class="form-error">${esc(err.message)}</p>`; return; }
+  const s = d.summary;
+  const max = Math.max(1, ...s.by_stars);
+  view.innerHTML = `<div class="pf-head"><h1>Reseñas</h1></div>
+    <div class="rv-grid">
+      <div>
+        <section class="panel">
+          <h2>Pedir opinión</h2>
+          <form class="rv-ask" data-ask>
+            <label class="field"><span>Nombre del cliente</span><input name="name" required maxlength="60" autocomplete="off"></label>
+            <label class="field"><span>Su móvil</span><input name="phone" type="tel" required maxlength="20" autocomplete="off"></label>
+            <div><button class="btn primary">⭐ Pedir reseña por WhatsApp</button></div>
+          </form>
+          <p class="muted small">Se abre WhatsApp con el mensaje ya escrito y un enlace solo para ese cliente. Tú solo pulsas «Enviar».</p>
+          ${d.google_url ? '' : '<p class="banner small">Para que también la publiquen en Google, pon el enlace de tu ficha de Google en «Mi web» → Google.</p>'}
+        </section>
+        <section class="panel">
+          <h2>Resumen</h2>
+          <div class="rv-avg"><b>${s.avg === null ? '—' : String(s.avg).replace('.', ',')}</b><span>${s.avg ? stars(Math.round(s.avg)) : ''}<small class="muted">${s.n} opinión${s.n === 1 ? '' : 'es'}</small></span></div>
+          ${[5, 4, 3, 2, 1].map((n) => `<div class="rv-bar"><span>${n} ★</span><i><em data-w="${(s.by_stars[n - 1] / max) * 100}"></em></i><span>${s.by_stars[n - 1]}</span></div>`).join('')}
+          <p class="muted small">${s.sent} enlaces enviados · ${s.opened} abiertos · ${s.google} fueron a Google</p>
+        </section>
+      </div>
+      <section class="panel">
+        <h2>Opiniones</h2>
+        ${d.reviews.map((r) => `<article class="rv-item"><div><strong>${esc(r.name)}</strong> ${stars(r.stars)}</div>
+          <small class="muted">${shortDate(r.date.slice(0, 10))}${r.google ? ' · fue a Google' : ''}${r.public_ok ? ' · se puede mostrar en tu web' : ''}</small>
+          ${r.comment ? `<p>«${esc(r.comment)}»</p>` : ''}</article>`).join('') || '<p class="muted">Aún no hay opiniones. Pide la primera cuando termines una recogida.</p>'}
+      </section>
+    </div>`;
+  view.querySelectorAll('[data-w]').forEach((el) => { el.style.width = `${el.dataset.w}%`; });   // por JS: el panel no admite estilos en línea
+  $('[data-ask]', view).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget;
+    const body = { name: f.name.value, phone: f.phone.value };
+    let out;
+    try { out = await api('/resenas/pedir', { method: 'POST', body }); } catch (err) {
+      if (!/Ya nos dejó su opinión/.test(err.message) || !confirm(err.message)) { if (!/Ya nos dejó/.test(err.message)) toast(err.message, 'error'); return; }
+      try { out = await api('/resenas/pedir', { method: 'POST', body: { ...body, again: true } }); } catch (err2) { toast(err2.message, 'error'); return; }
+    }
+    window.open(out.whatsapp_url, '_blank', 'noopener');
+    toast('Se ha abierto WhatsApp con el mensaje');
+    f.reset();
+    renderReviews(view);
+  });
+}
+
+function renderCard(view) {
+  if (!st.me.modules?.tarjeta) {
+    offExtra(view, 'Tarjeta digital', 'Con el extra <b>Tarjeta digital</b> tienes una tarjeta de visita para el móvil: llamar, WhatsApp, guardar tu contacto, horario, servicios y zonas, con su QR para la furgoneta y los carteles.');
+    return;
+  }
+  const url = `${location.origin}/tarjeta`;
+  view.innerHTML = `<div class="pf-head"><h1>Tarjeta digital</h1></div>
+    <div class="rv-grid">
+      <section class="panel card-qr"><img src="/api/publico/qr-tarjeta.svg" alt="QR de tu tarjeta digital" width="220" height="220">
+        <a class="btn primary" href="/tarjeta" target="_blank" rel="noopener">Abrir mi tarjeta</a></section>
+      <section class="panel">
+        <h2>Tu tarjeta de visita en el móvil</h2>
+        <p>Llamar, <b>pedir recogida por WhatsApp</b>, guardar tu contacto, horario, servicios y zonas. Sale de tu web, así que se actualiza sola cuando cambias algo en «Mi web».</p>
+        <p class="muted small">Dirección: <b>${esc(url)}</b></p>
+        <div class="card-actions"><button class="btn small" data-copy>Copiar enlace</button>
+          <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Te dejo nuestra tarjeta: ${url}`)}">Enviar por WhatsApp</a></div>
+        <p class="muted small">Pon el QR en la furgoneta y en tus carteles, y el enlace en tu ficha de Google.</p>
+      </section>
+    </div>`;
+  $('[data-copy]', view).addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(url); toast('Enlace copiado'); } catch { toast('No se pudo copiar', 'error'); }
   });
 }
 

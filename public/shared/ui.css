@@ -253,3 +253,24 @@ dialog .dlg-foot { display: flex; justify-content: flex-end; gap: 0.6rem; }
 .help-state.done { color: var(--ok); }
 .help-answer { margin-top: 0.6rem; padding: 0.65rem 0.8rem; border-radius: 10px; border-left: 3px solid var(--accent); background: var(--surface-2); white-space: pre-wrap; }
 .help-answer span { display: block; margin-bottom: 0.2rem; font-size: 0.74rem; font-weight: 800; text-transform: uppercase; color: var(--accent); }
+
+/* Extras de Firztnet Central en el panel del titular: Reseñas y Tarjeta digital */
+.rv-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 1rem; align-items: start; }
+.rv-grid > div { display: grid; gap: 1rem; }
+.rv-ask { display: grid; gap: 0.7rem; }
+.rv-avg { display: flex; align-items: center; gap: 0.8rem; margin-bottom: 0.6rem; }
+.rv-avg b { font-size: 2.6rem; line-height: 1; }
+.rv-avg span { display: grid; gap: 0.15rem; }
+.stars { color: #f5b301; letter-spacing: 1px; }
+.rv-bar { display: grid; grid-template-columns: 2.2rem 1fr 1.6rem; align-items: center; gap: 0.5rem; font-size: 0.8rem; margin: 0.25rem 0; }
+.rv-bar i { height: 8px; border-radius: 9px; background: var(--line); overflow: hidden; }
+.rv-bar em { display: block; height: 100%; width: 0; background: #f5b301; }
+.rv-bar span:last-child { text-align: right; }
+.rv-item { padding: 0.75rem 0; border-top: 1px solid var(--line); }
+.rv-item:first-of-type { border-top: 0; }
+.rv-item p { margin: 0.35rem 0 0; }
+.card-qr { display: grid; justify-items: center; gap: 0.9rem; }
+.card-qr img { background: #fff; border-radius: 14px; padding: 12px; width: 220px; height: 220px; }
+.card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.extra-off { max-width: 640px; }
+@media (max-width: 760px) { .rv-grid { grid-template-columns: 1fr; } }

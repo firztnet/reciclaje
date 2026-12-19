@@ -14,8 +14,10 @@ import { photoPath } from './photos.mjs';
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError, cookieHeader, hashToken, randomToken } from './security.mjs';
 import { METHODS, money, recordPayment } from './billing.mjs';
-import { accessOf, countVisit, deleteTenant, findTenant } from './tenants.mjs';
+import { accessOf, countVisit, deleteTenant, findTenant, webOf } from './tenants.mjs';
 import { countDailyVisit } from './central.mjs';
+import { cardData, moduleOn, publicReview, saveReview, wentToGoogle } from './extras.mjs';
+import { qrSvg } from './qr.mjs';
 import { SITE_CSP, esc, renderCartel, renderDatos, renderNotice, renderSite, renderTema } from './web.mjs';
 
 const PUBLIC = path.join(ROOT, 'public');
@@ -40,6 +42,8 @@ const BASE_HEADERS = {
 const PANEL_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 // El panel del superadministrador puede verse dentro de Firztnet Central (sección «Paneles»), y en ninguna otra web
 const ADMIN_CSP = PANEL_CSP.replace("frame-ancestors 'none'", `frame-ancestors 'self' ${ORIGEN_CENTRAL}`);
+// Páginas de los extras (opinión y tarjeta digital): piden sus datos al servidor y usan las fuentes de Google
+const EXTRA_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const NOTICE_CSP = "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 export function createServer(control, config) {
@@ -203,6 +207,38 @@ export function createServer(control, config) {
     if (p === '/panel') { res.writeHead(302, { ...BASE_HEADERS, Location: '/panel/' }); res.end(); return; }
     if (p.startsWith('/panel/') && serveFile(res, path.join(PUBLIC, 'panel'), p === '/panel/' ? 'index.html' : p.slice('/panel/'.length), PANEL_CSP)) return;
     if (p.startsWith('/shared/') && serveFile(res, path.join(PUBLIC, 'shared'), p.slice('/shared/'.length), PANEL_CSP)) return;
+
+    // Extras de Firztnet Central: «Reseñas» (enlace único /o/...) y «Tarjeta digital» (/tarjeta)
+    const origin = `${config.production ? 'https' : 'http'}://${String(req.headers.host).toLowerCase()}`;
+    const review = /^\/api\/publico\/opinion\/([A-Za-z0-9_-]{20,})(\/google)?$/.exec(p);
+    if (review) {
+      const [, token, google] = review;
+      await runApi(req, res, (body) => {
+        if (google && req.method === 'POST') return { body: wentToGoogle(control, config, t, token) };
+        if (!google && req.method === 'GET') return { body: publicReview(control, config, t, token) };
+        if (!google && req.method === 'POST') return { status: 201, body: saveReview(control, config, t, token, body) };
+        throw new HttpError(405, 'No permitido');
+      }, false);
+      return;
+    }
+    if (p === '/api/publico/tarjeta') { await runApi(req, res, () => ({ body: cardData(config, t, origin) }), false); return; }
+    if (p === '/api/publico/qr-tarjeta.svg') {
+      if (!moduleOn(config, t, 'tarjeta')) { notice(res, 404, 'No disponible', 'Esta tarjeta no está disponible ahora mismo.'); return; }
+      send(res, 200, qrSvg(`${origin}/tarjeta`, { label: `Código QR de la tarjeta de ${t.name}` }), headers(SITE_CSP, { 'Content-Type': TYPES['.svg'], 'Cache-Control': 'public, max-age=3600' }));
+      return;
+    }
+    if (/^\/o\/[A-Za-z0-9_-]{20,}$/.test(p)) {
+      send(res, 200, fs.readFileSync(path.join(PUBLIC, 'web', 'opinion.html')), headers(EXTRA_CSP, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' }));
+      return;
+    }
+    if (p === '/tarjeta') {
+      const html = fs.readFileSync(path.join(PUBLIC, 'web', 'tarjeta.html'), 'utf8')
+        .replaceAll('{{NOMBRE}}', esc(t.name)).replaceAll('{{SLUG}}', '')
+        .replaceAll('{{DESCRIPCION}}', esc(`${t.name}: recogida de chatarra a domicilio. Llama, escribe por WhatsApp o guarda el contacto.`))
+        .replaceAll('{{IMAGEN}}', esc(`${origin}/${webOf(t).portada || 'img/hero.jpg'}`)).replaceAll('{{URL}}', esc(`${origin}/tarjeta`));
+      send(res, 200, html, headers(EXTRA_CSP, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-cache' }));
+      return;
+    }
 
     // Web pública
     const now = Date.now();

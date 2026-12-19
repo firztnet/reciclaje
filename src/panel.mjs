@@ -5,6 +5,7 @@ import { accessOf, readWeb, webOf, SHARED_PHOTOS } from './tenants.mjs';
 import { deletePhoto, listPhotos, photoRefs, savePhoto } from './photos.mjs';
 import * as v from './validate.mjs';
 import { helpRequests, sendHelp } from './central.mjs';
+import { listReviews, modulesState, requestReview } from './extras.mjs';
 
 export const OWNER_COOKIE = 'chpanel';
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -24,7 +25,7 @@ export function createPanelApi(control, config) {
   const me = (t, o) => ({
     name: o.name, email: o.email, must_change: Boolean(o.must_change),
     tenant: { id: t.id, name: t.name, slug: t.slug, status: t.status, trial_ends: t.trial_ends, access: accessOf(t) },
-    web: webOf(t), photos: listPhotos(control, t), shared_photos: SHARED_PHOTOS,
+    web: webOf(t), photos: listPhotos(control, t), shared_photos: SHARED_PHOTOS, modules: modulesState(config, t),
   });
 
   // [método, ruta, manejador, opciones]; «free» = sin sesión; «first» = permitida antes de cambiar la clave temporal
@@ -84,6 +85,14 @@ export function createPanelApi(control, config) {
       const res = await sendHelp(config, t, owner, body, req.headers['user-agent']);
       log(t, `El titular de «${t.name}» pidió ayuda a Firztnet (${res.referencia})`);
       return { status: 201, body: res };
+    }],
+
+    // Extra «Reseñas» (desde Firztnet Central): pedir opinión por WhatsApp y ver las que llegan
+    ['GET', '/resenas', (req, { t }) => ({ body: listReviews(control, config, t) })],
+    ['POST', '/resenas/pedir', (req, { t, body }) => {
+      const out = requestReview(control, config, t, body, `${config.production ? 'https' : 'http'}://${String(req.headers.host).toLowerCase()}`);
+      log(t, `El titular de «${t.name}» pidió una reseña por WhatsApp`);
+      return { status: 201, body: out };
     }],
 
     ['DELETE', '/photos/:pid', (req, { t, params }) => {

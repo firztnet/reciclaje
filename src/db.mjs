@@ -139,6 +139,32 @@ const MIGRATIONS = [
      n          INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (tenant_id, date, device, source)
    );`,
+
+  // 7 · Extras que activa Firztnet Central (20/12/2026): «Reseñas» y «Tarjeta digital».
+  // Las peticiones de reseña llevan un enlace único (se guarda solo su huella) y caducan a los 60 días.
+  `ALTER TABLE tenants ADD COLUMN modules TEXT NOT NULL DEFAULT '{}';
+   CREATE TABLE review_requests (
+     id          INTEGER PRIMARY KEY,
+     tenant_id   INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+     token_hash  TEXT NOT NULL UNIQUE,
+     name        TEXT NOT NULL,
+     phone       TEXT NOT NULL,
+     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+     expires_at  TEXT NOT NULL,
+     opened_at   TEXT,
+     google_at   TEXT
+   );
+   CREATE INDEX idx_review_requests_tenant ON review_requests (tenant_id, id);
+   CREATE TABLE reviews (
+     id          INTEGER PRIMARY KEY,
+     tenant_id   INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+     request_id  INTEGER NOT NULL UNIQUE REFERENCES review_requests(id) ON DELETE CASCADE,
+     stars       INTEGER NOT NULL CHECK (stars BETWEEN 1 AND 5),
+     comment     TEXT NOT NULL DEFAULT '',
+     public_ok   INTEGER NOT NULL DEFAULT 0,
+     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+   );
+   CREATE INDEX idx_reviews_tenant ON reviews (tenant_id, id);`,
 ];
 
 export function openControl(dataDir) {

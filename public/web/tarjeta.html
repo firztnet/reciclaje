@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{NOMBRE}} · Tarjeta digital</title>
+<meta name="description" content="{{DESCRIPCION}}">
+<meta name="theme-color" content="#0b0a08">
+<link rel="canonical" href="{{URL}}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{NOMBRE}}">
+<meta property="og:description" content="{{DESCRIPCION}}">
+<meta property="og:url" content="{{URL}}">
+<meta property="og:image" content="{{IMAGEN}}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;800&family=Cormorant+Garamond:ital,wght@1,500&family=Manrope:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/tarjeta.css">
+</head>
+<body>
+<main class="t" id="tarjeta" data-slug="{{SLUG}}" aria-live="polite"><p class="cargando">Cargando…</p></main>
+<div class="velo" id="velo" role="dialog" aria-modal="true" aria-label="Código QR">
+  <div class="qrcaja"><img class="qr" id="qrImg" alt="Código QR de la tarjeta"><b>{{NOMBRE}}</b><small>Escanéalo para guardar nuestra tarjeta</small><button type="button" id="cerrarQr">Cerrar</button></div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script type="module" src="/tarjeta.js"></script>
+</body>
+</html>

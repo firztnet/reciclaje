@@ -9,6 +9,7 @@ import path from 'node:path';
 import { HttpError, badRequest } from './security.mjs';
 import { accessOf } from './tenants.mjs';
 import { todayStr } from './tenants.mjs';
+import { applyModules } from './extras.mjs';
 
 const TIMEOUT_MS = 10_000;
 const EVERY_MS = 10 * 60 * 1000;
@@ -166,7 +167,9 @@ export async function sendTenants(control, config) {
   const tenants = control.prepare('SELECT * FROM tenants ORDER BY id').all();
   const copia = lastBackup(config);
   try {
-    await call(config, '/locales', { method: 'POST', body: JSON.stringify({ locales: tenants.map((t) => ({ ...tenantSnapshot(control, config, t), ultima_copia: copia })), copia_sistema: { ultima: copia, detalle: 'Copia diaria de la base de la plataforma' } }) });
+    const reply = await call(config, '/locales', { method: 'POST', body: JSON.stringify({ locales: tenants.map((t) => ({ ...tenantSnapshot(control, config, t), ultima_copia: copia })), copia_sistema: { ultima: copia, detalle: 'Copia diaria de la base de la plataforma' } }) });
+    // Central contesta qué extras tiene activados cada cliente (Reseñas, Tarjeta digital)
+    applyModules(control, tenants, reply);
     return true;
   } catch (err) {
     console.error('No se pudo mandar la lista de clientes a Firztnet Central:', err.message);
