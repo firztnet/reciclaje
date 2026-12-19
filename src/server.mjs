@@ -14,8 +14,12 @@ import { photoPath } from './photos.mjs';
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError, cookieHeader, hashToken, randomToken } from './security.mjs';
 import { METHODS, money, recordPayment } from './billing.mjs';
-import { accessOf, countVisit, deleteTenant, findTenant, webOf } from './tenants.mjs';
-import { countDailyVisit } from './central.mjs';
+import { accessOf, countVisit, createTenant, defaultWeb, deleteTenant, findTenant, readNewTenant, webOf } from './tenants.mjs';
+import { grantOwner } from './owners.mjs';
+import { transaction } from './db.mjs';
+import { euros } from './billing.mjs';
+import * as v from './validate.mjs';
+import { countDailyVisit, sendTenants } from './central.mjs';
 import { cardData, moduleOn, publicReview, saveReview, wentToGoogle } from './extras.mjs';
 import { qrSvg } from './qr.mjs';
 import { SITE_CSP, esc, renderCartel, renderDatos, renderNotice, renderSite, renderTema } from './web.mjs';
@@ -336,6 +340,35 @@ export function createServer(control, config) {
     }
   };
 
+  // Firztnet Central da de alta un cliente nuevo (20/12/2026), igual que «+ Nuevo cliente» del superadministrador:
+  // su web queda publicada y su titular recibe una clave temporal, que se devuelve una sola vez.
+  const centralCreate = async (req, res) => {
+    const json = (status, data) => centralJson(res, status, data);
+    if (!centralKeyOk(req)) { json(401, { error: 'Clave no válida' }); return; }
+    try {
+      const b = await readBody(req, false);
+      const o = b.opciones && typeof b.opciones === 'object' ? b.opciones : {};
+      const email = v.email(b.titular_email, { required: true });
+      const input = readNewTenant({
+        slug: b.slug, name: b.nombre, barrio: o.barrio, telefono: b.telefono, telefono2: o.telefono2, contact_name: b.titular_nombre,
+        contact_email: email, trial_days: b.dias_prueba, company_name: b.razon_social, tax_id: b.nif, notes: b.notas,
+      });
+      const fee = b.cuota === undefined || b.cuota === null || b.cuota === '' ? 0 : euros(String(b.cuota), 'La cuota');
+      const { t, access } = transaction(control, () => {
+        const nuevo = createTenant(control, input, defaultWeb(input));
+        if (fee) control.prepare('UPDATE tenants SET fee_cents = ? WHERE id = ?').run(fee, nuevo.id);
+        return { t: nuevo, access: grantOwner(control, nuevo, { name: input.contact_name, email }) };
+      });
+      control.prepare('INSERT INTO admin_activity (admin_id, tenant_id, summary) VALUES (NULL, ?, ?)')
+        .run(t.id, `Firztnet Central dio de alta a «${t.name}» (${t.slug}) ${t.status === 'prueba' ? `en prueba hasta ${t.trial_ends}` : 'activo'}`.slice(0, 300));
+      setTimeout(() => { void sendTenants(control, config); }, 1500).unref?.();
+      json(201, { ok: true, slug: t.slug, nombre: t.name, estado: t.status, prueba_hasta: t.trial_ends, direccion: `https://${t.slug}.${domain}`,
+        acceso: { usuario: access.email, clave_temporal: access.temp_password, panel: `https://${t.slug}.${domain}/panel/` } });
+    } catch (err) {
+      json(err instanceof HttpError ? err.status : 500, { error: err instanceof HttpError ? err.message : 'No se ha podido dar de alta' });
+    }
+  };
+
   return http.createServer(async (req, res) => {
     try {
       if (!['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) { send(res, 405, '', BASE_HEADERS); return; }
@@ -350,6 +383,7 @@ export function createServer(control, config) {
       if (url.pathname === '/api/central/pago' && req.method === 'POST') { await centralPayment(req, res); return; }
       if (url.pathname === '/api/central/estado' && req.method === 'POST') { await centralState(req, res); return; }
       if (url.pathname === '/api/central/eliminar' && req.method === 'POST') { await centralDelete(req, res); return; }
+      if (url.pathname === '/api/central/alta' && req.method === 'POST') { await centralCreate(req, res); return; }
       // Firztnet Central abre el panel del superadministrador dentro de su sección «Paneles», sin contraseña
       if (url.pathname === '/api/central/superadmin-acceso' && req.method === 'POST') {
         if (!centralKeyOk(req)) { centralJson(res, 401, { error: 'Clave no válida' }); return; }

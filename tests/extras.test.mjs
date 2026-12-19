@@ -19,9 +19,9 @@ describe('extras Reseñas y Tarjeta digital', () => {
   let dir, control, server, port, config;
   const jar = {};
 
-  const request = (host, method, urlPath, body) => new Promise((resolve, reject) => {
+  const request = (host, method, urlPath, body, extra = {}) => new Promise((resolve, reject) => {
     const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
-    const headers = { Host: host, ...(jar[host] ? { Cookie: jar[host] } : {}) };
+    const headers = { Host: host, ...(jar[host] ? { Cookie: jar[host] } : {}), ...extra };
     if (method !== 'GET') headers.Origin = `http://${host}`;
     if (data) { headers['Content-Type'] = 'application/json'; headers['Content-Length'] = data.length; }
     const req = http.request({ host: '127.0.0.1', port, method, path: urlPath, headers }, (res) => {
@@ -121,5 +121,25 @@ describe('extras Reseñas y Tarjeta digital', () => {
     const page = await request(A, 'GET', '/tarjeta');
     assert.equal(page.status, 200);
     assert.match(page.text, /og:title" content="Hierros Pérez"/);
+  });
+
+  test('Firztnet Central da de alta un cliente nuevo con su titular', async () => {
+    const KEY = config.centralKey;
+    const datos = { slug: 'metales-sur', nombre: 'Metales Sur', titular_nombre: 'Luis Gómez', titular_email: 'luis@metales.test', telefono: '622334455', dias_prueba: 0, cuota: '29,90', opciones: { barrio: 'Getafe' } };
+    assert.equal((await request(ADMIN, 'POST', '/api/central/alta', datos, { 'X-Firztnet-Clave': 'otra' })).status, 401);
+    const r = await request(ADMIN, 'POST', '/api/central/alta', datos, { 'X-Firztnet-Clave': KEY });
+    assert.equal(r.status, 201, r.text);
+    const j = r.json();
+    assert.equal(j.slug, 'metales-sur');
+    assert.equal(j.estado, 'activo');
+    assert.equal(j.acceso.usuario, 'luis@metales.test');
+    assert.match(j.acceso.clave_temporal, /^[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}$/);
+    assert.equal(findTenant(control, 'metales-sur').fee_cents, 2990);
+    // El titular entra con esa clave en su panel
+    assert.equal((await request(`metales-sur.${DOMAIN}`, 'POST', '/api/panel/login', { email: 'luis@metales.test', password: j.acceso.clave_temporal })).status, 200);
+    assert.equal((await request(ADMIN, 'POST', '/api/central/alta', datos, { 'X-Firztnet-Clave': KEY })).status, 409);
+    // Sin correo no se crea nada a medias
+    assert.equal((await request(ADMIN, 'POST', '/api/central/alta', { ...datos, slug: 'sin-correo', titular_email: '' }, { 'X-Firztnet-Clave': KEY })).status, 400);
+    assert.equal(findTenant(control, 'sin-correo'), undefined);
   });
 });
