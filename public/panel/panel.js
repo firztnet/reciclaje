@@ -60,8 +60,27 @@ function enter() {
   render();
 }
 
+// Avisos de Firztnet arriba del panel; cada uno se puede cerrar (se recuerda en este aparato)
+function renderNotices() {
+  let box = $('#fz-avisos');
+  if (!box) { box = document.createElement('div'); box.id = 'fz-avisos'; box.className = 'fz-avisos'; $('#view').before(box); }
+  const vistos = JSON.parse(localStorage.getItem('fz-avisos-cerrados') || '[]');
+  const lista = (st.me.notices || []).filter((a) => !vistos.includes(a.id));
+  const cuando = (a) => {
+    const f = (iso) => new Date(iso).toLocaleString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+    return a.kind === 'mantenimiento' && a.starts_at ? `Desde el ${f(a.starts_at)} hasta el ${f(a.ends_at)}.` : '';
+  };
+  const ico = { mantenimiento: '🛠️', aviso: '📣', novedad: '✨' };
+  box.innerHTML = lista.map((a) => `<div class="fz-aviso ${esc(a.kind)}"><span class="ico">${ico[a.kind] || '📣'}</span><div><strong>${esc(a.title)}</strong>${a.body ? `<p>${esc(a.body)}</p>` : ''}${cuando(a) ? `<p class="cuando">${esc(cuando(a))}</p>` : ''}</div><button type="button" class="x" data-cerrar="${a.id}" aria-label="Cerrar aviso">×</button></div>`).join('');
+  box.querySelectorAll('[data-cerrar]').forEach((b) => b.addEventListener('click', () => {
+    localStorage.setItem('fz-avisos-cerrados', JSON.stringify([...vistos, Number(b.dataset.cerrar)].slice(-50)));
+    renderNotices();
+  }));
+}
+
 function render() {
   window.scrollTo(0, 0);
+  renderNotices();
   const view = $('#view');
   if (st.tab === 'cuenta') return renderAccount(view);
   if (st.tab === 'ayuda') return renderHelp(view);

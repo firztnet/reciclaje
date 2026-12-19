@@ -274,3 +274,15 @@ dialog .dlg-foot { display: flex; justify-content: flex-end; gap: 0.6rem; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .extra-off { max-width: 640px; }
 @media (max-width: 760px) { .rv-grid { grid-template-columns: 1fr; } }
+
+/* Avisos de Firztnet en el panel (Central → Mensajes, 20/12/2026) */
+.fz-avisos{display:flex;flex-direction:column;gap:10px;max-width:960px;margin:14px auto 0;padding:0 16px}
+.fz-aviso{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-radius:14px;background:#eef6ff;border:1px solid #bfdbfe;color:#0f172a}
+.fz-aviso.mantenimiento{background:#fff7ed;border-color:#fed7aa}
+.fz-aviso.novedad{background:#f0fdf4;border-color:#bbf7d0}
+.fz-aviso .ico{font-size:20px;line-height:1.2}
+.fz-aviso>div{flex:1;min-width:0}
+.fz-aviso strong{display:block;font-size:15px}
+.fz-aviso p{margin:4px 0 0;font-size:14px;white-space:pre-line}
+.fz-aviso p.cuando{font-weight:700}
+.fz-aviso .x{border:none;background:none;font-size:22px;line-height:1;cursor:pointer;color:#475569;padding:0 4px}

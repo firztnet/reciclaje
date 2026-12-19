@@ -142,4 +142,18 @@ describe('extras Reseñas y Tarjeta digital', () => {
     assert.equal((await request(ADMIN, 'POST', '/api/central/alta', { ...datos, slug: 'sin-correo', titular_email: '' }, { 'X-Firztnet-Clave': KEY })).status, 400);
     assert.equal(findTenant(control, 'sin-correo'), undefined);
   });
+
+  test('Central publica un aviso que sale en el panel del titular y lo retira', async () => {
+    const KEY = config.centralKey;
+    const hasta = new Date(Date.now() + 2 * 86400000).toISOString();
+    assert.equal((await request(ADMIN, 'POST', '/api/central/comunicado', { tipo: 'novedad', titulo: 'Hola', hasta })).status, 401);
+    const r = await request(ADMIN, 'POST', '/api/central/comunicado', { tipo: 'novedad', titulo: 'Nueva pestaña', texto: 'Ya está', hasta }, { 'X-Firztnet-Clave': KEY });
+    assert.equal(r.status, 201, r.text);
+    const id = r.json().id;
+    const me = (await request(`metales-sur.${DOMAIN}`, 'GET', '/api/panel/me')).json();
+    assert.ok(me.notices.some((a) => a.id === id && a.title === 'Nueva pestaña'));
+    assert.equal((await request(ADMIN, 'POST', '/api/central/comunicado/retirar', { id }, { 'X-Firztnet-Clave': KEY })).status, 200);
+    const despues = (await request(`metales-sur.${DOMAIN}`, 'GET', '/api/panel/me')).json();
+    assert.ok(!despues.notices.some((a) => a.id === id));
+  });
 });

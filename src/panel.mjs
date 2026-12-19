@@ -26,6 +26,9 @@ export function createPanelApi(control, config) {
     name: o.name, email: o.email, must_change: Boolean(o.must_change),
     tenant: { id: t.id, name: t.name, slug: t.slug, status: t.status, trial_ends: t.trial_ends, access: accessOf(t) },
     web: webOf(t), photos: listPhotos(control, t), shared_photos: SHARED_PHOTOS, modules: modulesState(config, t),
+    // Avisos de Firztnet (mantenimientos, novedades) que siguen vigentes
+    notices: control.prepare(`SELECT id, kind, title, body, starts_at, ends_at FROM announcements
+      WHERE cancelled_at IS NULL AND ends_at > ? ORDER BY COALESCE(starts_at, created_at)`).all(new Date().toISOString()),
   });
 
   // [método, ruta, manejador, opciones]; «free» = sin sesión; «first» = permitida antes de cambiar la clave temporal

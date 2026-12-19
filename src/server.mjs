@@ -20,6 +20,7 @@ import { transaction } from './db.mjs';
 import { euros } from './billing.mjs';
 import * as v from './validate.mjs';
 import { countDailyVisit, sendTenants } from './central.mjs';
+import { cancelAnnouncement, createAnnouncement } from './announcements.mjs';
 import { cardData, moduleOn, publicReview, saveReview, wentToGoogle } from './extras.mjs';
 import { qrSvg } from './qr.mjs';
 import { SITE_CSP, esc, renderCartel, renderDatos, renderNotice, renderSite, renderTema } from './web.mjs';
@@ -369,6 +370,26 @@ export function createServer(control, config) {
     }
   };
 
+  // Central → Mensajes → «Aviso en su sistema» (20/12/2026): sale arriba en el panel de todos los titulares
+  const centralAnnounce = async (req, res, retirar) => {
+    const json = (status, data) => centralJson(res, status, data);
+    if (!centralKeyOk(req)) { json(401, { error: 'Clave no válida' }); return; }
+    try {
+      const b = await readBody(req, false);
+      if (retirar) {
+        const a = cancelAnnouncement(control, v.integer(b.id, { min: 1, max: Number.MAX_SAFE_INTEGER, name: 'El comunicado' }));
+        control.prepare('INSERT INTO admin_activity (admin_id, tenant_id, summary) VALUES (NULL, NULL, ?)').run(`Firztnet Central retiró el comunicado «${a.title}»`.slice(0, 300));
+        json(200, { ok: true });
+        return;
+      }
+      const a = createAnnouncement(control, null, { kind: b.tipo, title: b.titulo, body: b.texto ?? '', starts_at: b.desde, ends_at: b.hasta });
+      control.prepare('INSERT INTO admin_activity (admin_id, tenant_id, summary) VALUES (NULL, NULL, ?)').run(`Firztnet Central publicó el comunicado «${a.title}»`.slice(0, 300));
+      json(201, { ok: true, id: a.id });
+    } catch (err) {
+      json(err instanceof HttpError ? err.status : 500, { error: err instanceof HttpError ? err.message : 'No se ha podido guardar el aviso' });
+    }
+  };
+
   return http.createServer(async (req, res) => {
     try {
       if (!['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) { send(res, 405, '', BASE_HEADERS); return; }
@@ -384,6 +405,8 @@ export function createServer(control, config) {
       if (url.pathname === '/api/central/estado' && req.method === 'POST') { await centralState(req, res); return; }
       if (url.pathname === '/api/central/eliminar' && req.method === 'POST') { await centralDelete(req, res); return; }
       if (url.pathname === '/api/central/alta' && req.method === 'POST') { await centralCreate(req, res); return; }
+      if (url.pathname === '/api/central/comunicado' && req.method === 'POST') { await centralAnnounce(req, res, false); return; }
+      if (url.pathname === '/api/central/comunicado/retirar' && req.method === 'POST') { await centralAnnounce(req, res, true); return; }
       // Firztnet Central abre el panel del superadministrador dentro de su sección «Paneles», sin contraseña
       if (url.pathname === '/api/central/superadmin-acceso' && req.method === 'POST') {
         if (!centralKeyOk(req)) { centralJson(res, 401, { error: 'Clave no válida' }); return; }
